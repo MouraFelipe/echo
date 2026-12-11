@@ -18,9 +18,12 @@ def fake_app() -> SimpleNamespace:
     app = SimpleNamespace()
     app._running = True
     app._busy_model = False
+    app._mic_active = False
     app._audio_q = queue.Queue(maxsize=3)
+    app._mic_audio_q = queue.Queue(maxsize=3)
     app._events = queue.Queue()
     app.transcriber = Transcriber()
+    app.mic_transcriber = Transcriber()
     return app
 
 
@@ -95,6 +98,67 @@ class TestTranscribeLoop:
         kind, payload = app._events.get(timeout=2)
         assert kind == "error"
         assert "Falha ao transcrever" in payload
+
+
+class TestChunkRouting:
+    def test_default_source_goes_to_system_queue(self):
+        app = fake_app()
+        TranscriberApp._on_chunk(app, sine(0.1), True, 1.5)
+        assert app._audio_q.qsize() == 1
+        assert app._mic_audio_q.qsize() == 0
+
+    def test_mic_source_goes_to_mic_queue(self):
+        app = fake_app()
+        TranscriberApp._on_chunk(app, sine(0.1), True, 1.5, source="você")
+        assert app._audio_q.qsize() == 0
+        assert app._mic_audio_q.qsize() == 1
+
+
+class TestSpeakerLabels:
+    def test_system_line_untagged_when_mic_not_used(self):
+        app = fake_app()
+        app._mic_active = False
+        app.transcriber._model = FakeWhisper([FakeWord("oi", 0, 0.2)])
+        t = threading.Thread(target=TranscriberApp._transcribe_loop, args=(app,), daemon=True)
+        t.start()
+        app._audio_q.put((sine(0.5), True, 1.5))
+        kind, payload = app._events.get(timeout=2)
+        assert kind == "line"
+        assert "[Sistema]" not in payload
+        assert "[Você]" not in payload
+
+    def test_system_line_tagged_when_mic_active(self):
+        app = fake_app()
+        app._mic_active = True
+        app.transcriber._model = FakeWhisper([FakeWord("oi", 0, 0.2)])
+        t = threading.Thread(target=TranscriberApp._transcribe_loop, args=(app,), daemon=True)
+        t.start()
+        app._audio_q.put((sine(0.5), True, 1.5))
+        kind, payload = app._events.get(timeout=2)
+        assert kind == "line" and "[Sistema]" in payload
+
+    def test_mic_line_always_tagged(self):
+        app = fake_app()
+        app.mic_transcriber._model = FakeWhisper([FakeWord("oi", 0, 0.2)])
+        t = threading.Thread(target=TranscriberApp._mic_transcribe_loop, args=(app,), daemon=True)
+        t.start()
+        app._mic_audio_q.put((sine(0.5), True, 1.5))
+        kind, payload = app._events.get(timeout=2)
+        assert kind == "line" and "[Você]" in payload
+
+    def test_mic_transcribe_error_becomes_mic_error_event(self):
+        app = fake_app()
+
+        class Boom(Transcriber):
+            def transcribe(self, audio):
+                raise TranscribeError("boom")
+
+        app.mic_transcriber = Boom()
+        t = threading.Thread(target=TranscriberApp._mic_transcribe_loop, args=(app,), daemon=True)
+        t.start()
+        app._mic_audio_q.put((sine(0.5), True, 1.5))
+        kind, payload = app._events.get(timeout=2)
+        assert kind == "mic_error"
 
 
 class TestStartGuard:

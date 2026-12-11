@@ -31,6 +31,7 @@ class AudioCapture:
 
     def __init__(self, device: LoopbackDevice, stop_event: threading.Event | None = None) -> None:
         self.device = device
+        self._kind = "sistema" if getattr(device, "is_loopback", True) else "microfone"
         self._stop = stop_event or threading.Event()
         self._pa = None
         self._stream = None
@@ -76,7 +77,7 @@ class AudioCapture:
                 raw = self._stream.read(frames, exception_on_overflow=False)
             except Exception as exc:
                 raise CaptureError(
-                    "O áudio do sistema parou. A captura foi pausada. "
+                    f"O áudio do {self._kind} parou. A captura foi pausada. "
                     "Clique em Iniciar para retomar."
                 ) from exc
             block = int16_to_float32(raw, self.device.channels)
@@ -93,7 +94,7 @@ class AudioCapture:
             if self._stop.is_set():
                 return np.zeros(0, dtype=np.float32)
             raise CaptureError(
-                "O áudio do sistema parou. A captura foi pausada. "
+                f"O áudio do {self._kind} parou. A captura foi pausada. "
                 "Clique em Iniciar para retomar."
             )
 
@@ -172,9 +173,10 @@ def capture_loop(
 def _friendly_open_error(exc: BaseException, device: LoopbackDevice) -> str:
     text = str(exc).strip() or exc.__class__.__name__
     lowered = text.lower()
+    kind = "loopback" if getattr(device, "is_loopback", True) else "microfone"
     if "invalid" in lowered or "unavailable" in lowered:
         return (
-            f"Não foi possível abrir o loopback «{device.name}». "
+            f"Não foi possível abrir o {kind} «{device.name}». "
             "Escolha outro dispositivo na lista ou verifique o playback padrão."
         )
-    return f"Falha ao abrir o loopback: {text}"
+    return f"Falha ao abrir o {kind}: {text}"
