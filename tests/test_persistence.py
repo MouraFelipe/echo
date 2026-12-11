@@ -13,6 +13,7 @@ def harness(tmp_path: Path | None = None) -> SimpleNamespace:
     app = SimpleNamespace()
     app._running = True
     app._stop_event = threading.Event()
+    app._mic_stop_event = threading.Event()
     app._lines = ["[10:00:01] Olá", "[10:00:08] Ação"]
     app._cues = [(1.0, "Olá"), (8.0, "Ação")]
     app.status = ""
@@ -31,6 +32,7 @@ class TestStop:
         TranscriberApp._on_stop(app)
         assert app._running is False
         assert app._stop_event.is_set()
+        assert app._mic_stop_event.is_set()
         assert app.level == 0.0
         assert "salvo em" in app.status
         assert "Olá" in saved.read_text()

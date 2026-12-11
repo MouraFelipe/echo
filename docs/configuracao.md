@@ -6,7 +6,7 @@
 - Python 3.12 se for rodar do código; o `.exe` já traz o runtime
 - Visual C++ Redistributable x64 se o Windows pedir DLL
 
-Não precisa de FFmpeg, chave de API nem microfone.
+Não precisa de FFmpeg nem chave de API. Microfone é opcional (só é usado se escolhido no campo Microfone).
 
 ## Modelo Whisper
 

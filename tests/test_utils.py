@@ -51,6 +51,12 @@ class TestFormatLine:
         line = format_line("08:09:10", "Ação: reunião às 15h")
         assert "Ação" in line and line.startswith("[08:09:10]")
 
+    def test_with_speaker_tag(self):
+        assert format_line("12:00:01", "oi", speaker="Você") == "[12:00:01] [Você] oi"
+
+    def test_no_speaker_tag_when_none(self):
+        assert format_line("12:00:01", "oi", speaker=None) == "[12:00:01] oi"
+
 
 class TestInt16ToFloat32:
     def test_empty(self):
@@ -158,6 +164,16 @@ class TestDevicesLinux:
 
     def test_label(self):
         assert speakers().label == "Speakers (Realtek) [Loopback]  ·  48000 Hz  ·  2 ch"
+
+    def test_is_loopback_defaults_true(self):
+        assert speakers().is_loopback is True
+
+
+class TestAudioDeviceAlias:
+    def test_loopback_device_is_audio_device(self):
+        from utils import AudioDevice, LoopbackDevice
+
+        assert LoopbackDevice is AudioDevice
 
 
 class TestSaveTranscript:

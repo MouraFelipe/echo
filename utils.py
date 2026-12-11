@@ -1,4 +1,4 @@
-"""Diagnóstico de loopback, tempo, resample 16 kHz e persistência."""
+"""Diagnóstico de loopback e microfone, tempo, resample 16 kHz e persistência."""
 
 from __future__ import annotations
 
@@ -17,15 +17,21 @@ HOP_SECONDS = CHUNK_SECONDS - OVERLAP_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
-class LoopbackDevice:
+class AudioDevice:
     index: int
     name: str
     sample_rate: int
     channels: int
+    is_loopback: bool = True
 
     @property
     def label(self) -> str:
         return f"{self.name}  ·  {self.sample_rate} Hz  ·  {self.channels} ch"
+
+
+# Nome histórico: o app nasceu só com loopback. Mantido como alias para não
+# quebrar quem importa `LoopbackDevice` (testes, audio_capture, main).
+LoopbackDevice = AudioDevice
 
 
 class DeviceError(RuntimeError):
@@ -51,8 +57,11 @@ def format_srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
 
 
-def format_line(clock: str, text: str) -> str:
-    return f"[{clock}] {text.strip()}"
+def format_line(clock: str, text: str, speaker: str | None = None) -> str:
+    body = text.strip()
+    if speaker:
+        return f"[{clock}] [{speaker}] {body}"
+    return f"[{clock}] {body}"
 
 
 def int16_to_float32(raw: bytes, channels: int) -> np.ndarray:
@@ -144,6 +153,81 @@ def default_loopback_device(devices: list[LoopbackDevice] | None = None) -> Loop
             wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
             default_out = pa.get_device_info_by_index(int(wasapi["defaultOutputDevice"]))
             default_name = str(default_out.get("name") or "")
+        finally:
+            pa.terminate()
+        if default_name:
+            for device in devices:
+                if default_name in device.name:
+                    return device
+    except Exception:
+        pass
+    return devices[0]
+
+
+def list_microphone_devices() -> list[AudioDevice]:
+    """Lista dispositivos de entrada reais (microfones) — nunca os de loopback."""
+    if sys.platform != "win32":
+        raise DeviceError(
+            "Este recurso usa WASAPI e só existe no Windows. "
+            "Execute este app em um PC com Windows 10/11."
+        )
+    try:
+        import pyaudiowpatch as pyaudio
+    except ImportError as exc:
+        raise DeviceError(
+            "PyAudioWPatch não está instalado. Rode: pip install -r requirements.txt"
+        ) from exc
+
+    pa = pyaudio.PyAudio()
+    try:
+        try:
+            wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+        except OSError as exc:
+            raise DeviceError(
+                "WASAPI não está disponível. Verifique os drivers de áudio do Windows."
+            ) from exc
+
+        found: list[AudioDevice] = []
+        count = int(wasapi.get("deviceCount") or 0)
+        host_index = int(wasapi["index"])
+        for local_index in range(count):
+            info = pa.get_device_info_by_host_api_device_index(host_index, local_index)
+            if info.get("isLoopbackDevice"):
+                continue
+            channels = int(info.get("maxInputChannels") or 0)
+            if channels <= 0:
+                continue
+            found.append(
+                AudioDevice(
+                    index=int(info["index"]),
+                    name=str(info.get("name") or f"Microfone {info['index']}"),
+                    sample_rate=int(info.get("defaultSampleRate") or 48_000),
+                    channels=channels,
+                    is_loopback=False,
+                )
+            )
+        return found
+    finally:
+        pa.terminate()
+
+
+def default_microphone_device(devices: list[AudioDevice] | None = None) -> AudioDevice:
+    """Prefere o dispositivo de gravação padrão do Windows, não o primeiro da lista."""
+    devices = list(devices) if devices is not None else list_microphone_devices()
+    if not devices:
+        raise DeviceError(
+            "Nenhum microfone foi encontrado. Verifique se há um dispositivo de "
+            "gravação padrão configurado no Windows."
+        )
+
+    try:
+        import pyaudiowpatch as pyaudio
+
+        pa = pyaudio.PyAudio()
+        try:
+            wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+            default_in = pa.get_device_info_by_index(int(wasapi["defaultInputDevice"]))
+            default_name = str(default_in.get("name") or "")
         finally:
             pa.terminate()
         if default_name:

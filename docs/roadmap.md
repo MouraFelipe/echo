@@ -8,6 +8,7 @@
 - [x] `Echo.exe` via PyInstaller + GitHub Actions
 - [x] Assistente local (resumo, tarefas, pergunta)
 - [x] Exportação `.txt` e `.srt`
+- [x] Microfone opcional em paralelo ao loopback, com marcação `[Sistema]`/`[Você]` por linha (grava os dois lados de uma reunião)
 
 ## Depois
 
@@ -15,3 +16,5 @@
 - [ ] Escolher pasta padrão de `transcripts\`
 - [ ] Atalho global Iniciar/Parar
 - [ ] Manter o cache do Whisper se o usuário já tiver usado o Voxa (`%LOCALAPPDATA%\Voxa\hf`)
+- [ ] Botão pra pré-selecionar o microfone padrão do Windows automaticamente (hoje começa sempre em "Nenhum")
+- [ ] Nível de áudio (medidor) também refletindo o microfone, hoje só mostra o sistema

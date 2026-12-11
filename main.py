@@ -30,6 +30,7 @@ from utils import (
     format_elapsed,
     format_line,
     list_loopback_devices,
+    list_microphone_devices,
     now_clock,
     save_srt,
     save_transcript,
@@ -37,6 +38,7 @@ from utils import (
 
 APP_TITLE = "Echo  ·  Transcritor de áudio de sistema"
 POLL_MS = 80
+NONE_MIC_LABEL = "Nenhum (só sistema)"
 
 BG = "#0b0c0b"
 SURFACE = "#141512"
@@ -59,20 +61,26 @@ class TranscriberApp(tk.Tk):
 
         self._events: queue.Queue[tuple] = queue.Queue()
         self._audio_q: queue.Queue[tuple] = queue.Queue(maxsize=3)
+        self._mic_audio_q: queue.Queue[tuple] = queue.Queue(maxsize=3)
         self._running = False
         self._started_at = 0.0
         self._lines: list[str] = []
         self._cues: list[tuple[float, str]] = []
         self._busy_model = False
+        self._mic_active = False
         self._stop_event = threading.Event()
+        self._mic_stop_event = threading.Event()
         self._devices: list[LoopbackDevice] = []
+        self._mic_devices: list[LoopbackDevice] = []
 
         self.transcriber = Transcriber(model_size="base", language="pt")
+        self.mic_transcriber = Transcriber(model_size="base", language="pt")
 
         self._build_style()
         self._build_ui()
-        self._refresh_devices()
+        self._refresh_all_devices()
         threading.Thread(target=self._transcribe_loop, name="whisper-worker", daemon=True).start()
+        threading.Thread(target=self._mic_transcribe_loop, name="whisper-mic-worker", daemon=True).start()
         self.after(POLL_MS, self._drain_events)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._tick_elapsed()
@@ -128,7 +136,7 @@ class TranscriberApp(tk.Tk):
         ttk.Label(header, text="Echo", font=("Segoe UI Semibold", 22)).pack(side=tk.LEFT)
         ttk.Label(
             header,
-            text="  loopback WASAPI · 16 kHz · offline depois do 1º download",
+            text="  loopback WASAPI + microfone opcional · 16 kHz · offline depois do 1º download",
             style="Muted.TLabel",
         ).pack(side=tk.LEFT, pady=(8, 0))
 
@@ -141,7 +149,7 @@ class TranscriberApp(tk.Tk):
             controls, text="Parar", style="Ghost.TButton", command=self._on_stop, state=tk.DISABLED
         )
         self.btn_stop.pack(side=tk.LEFT, padx=(8, 12))
-        ttk.Button(controls, text="Diagnosticar", style="Ghost.TButton", command=self._refresh_devices).pack(
+        ttk.Button(controls, text="Diagnosticar", style="Ghost.TButton", command=self._refresh_all_devices).pack(
             side=tk.LEFT
         )
 
@@ -164,6 +172,18 @@ class TranscriberApp(tk.Tk):
         self.cmb_model.set("base")
         self.cmb_model.pack(side=tk.LEFT)
         self.cmb_model.bind("<<ComboboxSelected>>", self._on_model_change)
+
+        row3 = ttk.Frame(outer)
+        row3.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(row3, text="Microfone", style="Muted.TLabel").pack(side=tk.LEFT, padx=(0, 6))
+        self.cmb_mic = ttk.Combobox(row3, state="readonly", width=42, values=[NONE_MIC_LABEL])
+        self.cmb_mic.set(NONE_MIC_LABEL)
+        self.cmb_mic.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(
+            row3,
+            text="  opcional · grava também a sua voz, pra pegar os dois lados da reunião",
+            style="Muted.TLabel",
+        ).pack(side=tk.LEFT, padx=(10, 0))
 
         meter_row = ttk.Frame(outer)
         meter_row.pack(fill=tk.X, pady=(0, 10))
@@ -203,8 +223,8 @@ class TranscriberApp(tk.Tk):
 
         self._set_placeholder(
             "1. Clique em Diagnosticar e escolha o loopback (não o microfone).\n"
-            "2. Iniciar. Reproduza um vídeo — o app captura o que o Windows está tocando.\n"
-            "3. Depois use Resumir / Tarefas / Perguntar — assistente local, sem nuvem."
+            "2. Se quiser gravar os dois lados de uma reunião, escolha também um Microfone.\n"
+            "3. Iniciar. Depois use Resumir / Tarefas / Perguntar — assistente local, sem nuvem."
         )
 
         assist = ttk.Frame(outer)
@@ -279,12 +299,39 @@ class TranscriberApp(tk.Tk):
         self.cmb_device.set(default.label)
         self._set_status(f"{len(self._devices)} loopback(s) · padrão: {default.name}")
 
+    def _refresh_mic_devices(self) -> None:
+        try:
+            self._mic_devices = list_microphone_devices()
+        except DeviceError:
+            self._mic_devices = []
+
+        labels = [NONE_MIC_LABEL] + [device.label for device in self._mic_devices]
+        current = self.cmb_mic.get()
+        self.cmb_mic.configure(values=labels)
+        if current in labels:
+            self.cmb_mic.set(current)
+        else:
+            self.cmb_mic.set(NONE_MIC_LABEL)
+
+    def _refresh_all_devices(self) -> None:
+        self._refresh_devices()
+        self._refresh_mic_devices()
+
     def _selected_device(self) -> LoopbackDevice | None:
         label = self.cmb_device.get()
         for device in self._devices:
             if device.label == label:
                 return device
         return self._devices[0] if self._devices else None
+
+    def _selected_mic_device(self) -> LoopbackDevice | None:
+        label = self.cmb_mic.get()
+        if not label or label == NONE_MIC_LABEL:
+            return None
+        for device in self._mic_devices:
+            if device.label == label:
+                return device
+        return None
 
     def _on_start(self) -> None:
         if self._running or self._busy_model:
@@ -297,19 +344,39 @@ class TranscriberApp(tk.Tk):
             self._set_status("Nenhum loopback disponível. Clique em Diagnosticar.", error=True)
             return
 
+        mic_device = self._selected_mic_device()
+
         model = self.cmb_model.get().strip() or "base"
         language = self.cmb_lang.get().split("—")[0].strip() or "pt"
         self.transcriber.set_model_size(model)
         self.transcriber.set_language(language)
         self._busy_model = True
+        self._mic_active = False
         self._stop_event = threading.Event()
+        self._mic_stop_event = threading.Event()
         self._set_buttons(active=False, starting=True)
         self._set_status("Carregando modelo…")
 
         def boot() -> None:
             try:
                 self.transcriber.ensure_loaded(on_status=lambda msg: self._events.put(("status", msg)))
+
+                mic_ready = False
+                if mic_device is not None:
+                    try:
+                        self.mic_transcriber.set_model_size(model)
+                        self.mic_transcriber.set_language(language)
+                        self.mic_transcriber.ensure_loaded(
+                            on_status=lambda msg: self._events.put(("status", f"Microfone: {msg}"))
+                        )
+                        mic_ready = True
+                    except Exception as exc:
+                        self._events.put(
+                            ("status", f"Não deu para preparar o microfone ({exc}) — seguindo só com o sistema.")
+                        )
+
                 self._running = True
+                self._mic_active = mic_ready
                 threading.Thread(
                     target=capture_loop,
                     kwargs={
@@ -322,6 +389,20 @@ class TranscriberApp(tk.Tk):
                     name="loopback-capture",
                     daemon=True,
                 ).start()
+                if mic_ready:
+                    threading.Thread(
+                        target=capture_loop,
+                        kwargs={
+                            "device": mic_device,
+                            "stop_event": self._mic_stop_event,
+                            "on_chunk": lambda audio, first, overlap: self._on_chunk(
+                                audio, first, overlap, source="você"
+                            ),
+                            "on_error": lambda msg: self._events.put(("mic_error", msg)),
+                        },
+                        name="mic-capture",
+                        daemon=True,
+                    ).start()
                 self._events.put(("started", device.label))
             except (CaptureError, DeviceError, TranscribeError) as exc:
                 self._running = False
@@ -337,6 +418,7 @@ class TranscriberApp(tk.Tk):
     def _on_stop(self) -> None:
         self._running = False
         self._stop_event.set()
+        self._mic_stop_event.set()
         self._set_buttons(active=False)
         self._set_status("Parado")
         self._draw_level(0.0)
@@ -435,21 +517,23 @@ class TranscriberApp(tk.Tk):
     def _on_close(self) -> None:
         self._running = False
         self._stop_event.set()
+        self._mic_stop_event.set()
         self.destroy()
 
-    def _on_chunk(self, audio, is_first: bool, overlap: float) -> None:
+    def _on_chunk(self, audio, is_first: bool, overlap: float, source: str = "sistema") -> None:
         if not self._running and not self._busy_model:
             return
+        target_q = self._audio_q if source == "sistema" else self._mic_audio_q
         item = (audio, is_first, overlap)
         try:
-            self._audio_q.put_nowait(item)
+            target_q.put_nowait(item)
         except queue.Full:
             try:
-                self._audio_q.get_nowait()
+                target_q.get_nowait()
             except queue.Empty:
                 pass
             try:
-                self._audio_q.put_nowait(item)
+                target_q.put_nowait(item)
             except queue.Full:
                 pass
         self._events.put(("status", "Transcrevendo…"))
@@ -462,13 +546,28 @@ class TranscriberApp(tk.Tk):
                 words = dedupe_by_time(result.words, is_first_chunk=is_first, overlap_seconds=overlap)
                 text = join_words(words)
                 if text:
-                    self._events.put(("line", format_line(now_clock(), text)))
+                    speaker = "Sistema" if self._mic_active else None
+                    self._events.put(("line", format_line(now_clock(), text, speaker=speaker)))
                 elif self._running:
                     self._events.put(("status", "Capturando áudio do sistema"))
             except TranscribeError as exc:
                 self._events.put(("error", str(exc)))
             except Exception as exc:
                 self._events.put(("error", f"Erro na transcrição: {exc}"))
+
+    def _mic_transcribe_loop(self) -> None:
+        while True:
+            audio, is_first, overlap = self._mic_audio_q.get()
+            try:
+                result = self.mic_transcriber.transcribe(audio)
+                words = dedupe_by_time(result.words, is_first_chunk=is_first, overlap_seconds=overlap)
+                text = join_words(words)
+                if text:
+                    self._events.put(("line", format_line(now_clock(), text, speaker="Você")))
+            except TranscribeError as exc:
+                self._events.put(("mic_error", str(exc)))
+            except Exception as exc:
+                self._events.put(("mic_error", f"Erro na transcrição do microfone: {exc}"))
 
     def _drain_events(self) -> None:
         try:
@@ -504,9 +603,13 @@ class TranscriberApp(tk.Tk):
                     self._running = False
                     self._busy_model = False
                     self._stop_event.set()
+                    self._mic_stop_event.set()
                     self._set_buttons(active=False)
                     self._draw_level(0.0)
                     self._set_status(str(payload), error=True)
+                elif kind == "mic_error":
+                    self._mic_stop_event.set()
+                    self._set_status(f"Microfone: {payload}  ·  seguindo só com o sistema", error=True)
         except queue.Empty:
             pass
         self.after(POLL_MS, self._drain_events)
@@ -522,11 +625,13 @@ class TranscriberApp(tk.Tk):
             self.btn_stop.configure(state=tk.DISABLED)
             self.cmb_model.configure(state="disabled")
             self.cmb_device.configure(state="disabled")
+            self.cmb_mic.configure(state="disabled")
             return
         self.btn_start.configure(state=tk.DISABLED if active else tk.NORMAL)
         self.btn_stop.configure(state=tk.NORMAL if active else tk.DISABLED)
         self.cmb_model.configure(state="disabled" if active else "readonly")
         self.cmb_device.configure(state="disabled" if active else "readonly")
+        self.cmb_mic.configure(state="disabled" if active else "readonly")
 
     def _set_status(self, message: str, error: bool = False) -> None:
         self.status_var.set(message)

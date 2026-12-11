@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Microfone opcional, capturado em paralelo ao loopback do sistema: grava os dois lados de uma reunião. Cada linha da transcrição é marcada com `[Sistema]` ou `[Você]`. Se o microfone falhar, a sessão continua só com o sistema.
 - Exportação de legendas `.srt` no Salvar, com tempo desde o Iniciar.
 - Documentação alinhada ao app real (uso, configuração, roadmap).
 
