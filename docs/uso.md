@@ -15,9 +15,9 @@ Se o YouTube estiver no HDMI e o Echo no Realtek, a transcrição vem vazia: os 
 
 ## Gravando os dois lados de uma reunião (microfone opcional)
 
-O campo **Microfone** começa em "Nenhum (só sistema)". Pra também gravar a sua voz:
+Se houver um microfone disponível, o campo **Microfone** já vem pré-selecionado com o dispositivo padrão do Windows (em vez de "Nenhum (só sistema)") assim que você clica em Diagnosticar. Pra também gravar a sua voz:
 
-1. Escolha seu microfone no campo **Microfone**, antes de clicar em Iniciar.
+1. Confira o campo **Microfone** antes de clicar em Iniciar — troque o dispositivo ou escolha "Nenhum (só sistema)" se não quiser gravar sua voz dessa vez.
 2. Clique em **Iniciar** normalmente. As duas capturas (loopback + microfone) rodam juntas.
 3. A transcrição mistura as falas na ordem em que chegam, marcando `[Sistema]` ou `[Você]` em cada linha.
 4. Se o microfone cair, uma mensagem avisa na barra de status e o Echo segue gravando só o sistema — não precisa reiniciar.

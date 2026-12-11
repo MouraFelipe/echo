@@ -59,7 +59,7 @@ Se o áudio cair ou o loopback sumir, a janela **não fecha** — a barra de sta
 
 Por padrão o Echo só pega o que o **Windows reproduz** (o que os outros participantes falam), porque a maioria dos apps de reunião não reproduz o seu próprio microfone de volta no sistema. Pra gravar os dois lados:
 
-1. Em **Microfone**, escolha o dispositivo (em vez de "Nenhum (só sistema)").
+1. No **Diagnosticar**, se houver um microfone disponível, o campo **Microfone** já vem com o dispositivo padrão do Windows pré-selecionado (em vez de "Nenhum (só sistema)"). Troque pra outro microfone ou pra "Nenhum" se preferir.
 2. Clique em **Iniciar**. O Echo abre duas capturas em paralelo — loopback e microfone — cada uma com seu próprio modelo Whisper carregado.
 3. Cada linha da transcrição vem marcada com quem falou: `[Sistema]` (o que veio do loopback) ou `[Você]` (o que veio do microfone).
 4. Se o microfone falhar ou cair no meio da sessão, o Echo avisa na barra de status e **continua só com o sistema** — a sessão não é interrompida.

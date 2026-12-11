@@ -27,6 +27,7 @@ from utils import (
     DeviceError,
     LoopbackDevice,
     default_loopback_device,
+    default_microphone_device,
     format_elapsed,
     format_line,
     list_loopback_devices,
@@ -72,6 +73,7 @@ class TranscriberApp(tk.Tk):
         self._mic_stop_event = threading.Event()
         self._devices: list[LoopbackDevice] = []
         self._mic_devices: list[LoopbackDevice] = []
+        self._mic_autoselect_done = False
 
         self.transcriber = Transcriber(model_size="base", language="pt")
         self.mic_transcriber = Transcriber(model_size="base", language="pt")
@@ -308,10 +310,20 @@ class TranscriberApp(tk.Tk):
         labels = [NONE_MIC_LABEL] + [device.label for device in self._mic_devices]
         current = self.cmb_mic.get()
         self.cmb_mic.configure(values=labels)
-        if current in labels:
-            self.cmb_mic.set(current)
-        else:
-            self.cmb_mic.set(NONE_MIC_LABEL)
+
+        if current in labels and current != NONE_MIC_LABEL:
+            return  # já tem uma escolha válida (do usuário ou de um refresh anterior) — não mexe
+
+        if not self._mic_autoselect_done and self._mic_devices:
+            self._mic_autoselect_done = True
+            try:
+                default = default_microphone_device(self._mic_devices)
+                self.cmb_mic.set(default.label)
+                return
+            except DeviceError:
+                pass
+
+        self.cmb_mic.set(current if current in labels else NONE_MIC_LABEL)
 
     def _refresh_all_devices(self) -> None:
         self._refresh_devices()
